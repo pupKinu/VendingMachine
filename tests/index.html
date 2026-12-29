@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Vending Machine tests</title>
+<pre id="out">running...</pre>
+<script src="https://cdn.jsdelivr.net/npm/fengari-web@0.1.4/dist/fengari-web.js"></script>
+<script>
+(async () => {
+  const out = document.getElementById("out");
+  try {
+    const get = async p => { const r = await fetch(p, { cache: "no-store" }); if (!r.ok) throw Error(p + " " + r.status); return r.text(); };
+    const g = fengari.interop.tojs;
+    const { lua, lauxlib, lualib, to_luastring, to_jsstring } = fengari;
+    const L = lauxlib.luaL_newstate();
+    lualib.luaL_openlibs(L);
+    for (const [name, path] of [["DATA_SRC", "/VendingMachine/Data.lua"], ["CHAT_SRC", "/VendingMachine/Chat.lua"], ["CORE_SRC", "/VendingMachine/Core.lua"], ["OPT_SRC", "/VendingMachine/Options.lua"], ["SHOP_SRC", "/VendingMachine/Shop.lua"]]) {
+      lua.lua_pushstring(L, to_luastring(await get((location.search === "?test-version" ? "/test-version" : "") + path)));
+      lua.lua_setglobal(L, to_luastring(name));
+    }
+    const src = to_luastring(await get("/tests/test.lua"));
+    const bad = lauxlib.luaL_loadbuffer(L, src, src.length, to_luastring("@test.lua")) || lua.lua_pcall(L, 0, 1, 0);
+    out.textContent = (bad ? "ERROR " : "") + to_jsstring(lua.lua_tostring(L, -1));
+  } catch (e) { out.textContent = "ERROR " + e; }
+})();
+</script>

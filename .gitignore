@@ -1,0 +1,14 @@
+# Release zips: these go to CurseForge
+*.zip
+
+# Made by tests/make-test-version.ps1
+/test-version/
+
+# Local tools and notes
+/.claude/
+/CLAUDE.md
+/CLAUDE.local.md
+
+# Windows
+Thumbs.db
+desktop.ini

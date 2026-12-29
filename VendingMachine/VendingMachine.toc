@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: Vending Machine
+## Notes: Order water, food and portals from mages nearby, or sell them yourself as a mage: answers buyers, keeps a queue, checks payment.
+## Version: 2.0.25
+## IconTexture: Interface\Icons\Spell_Holy_ArcaneIntellect
+## SavedVariables: VendingMachineDB
+
+Data.lua
+Chat.lua
+Core.lua
+Options.lua
+Shop.lua
