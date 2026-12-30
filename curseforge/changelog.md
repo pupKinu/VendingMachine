@@ -1,3 +1,9 @@
+## 2.0.27
+
+- Mages: a new look for the queue, with a card for every order
+- Mages: a separate button to waive a fee
+- Mages: a hidden Queue window comes back when an order comes in, and hides again when you're done
+
 ## 2.0.25
 
 - The shop finds mages faster after you open it

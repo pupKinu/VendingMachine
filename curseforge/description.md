@@ -23,7 +23,7 @@ The game wants a click or key press for every spell and every accepted trade, so
 - **Your prices:** set your own for water, food and portals, or tick "Everything is free". Click the gold coin next to a price to see what other mages in your zone ask.
 - **Cheaper for lower levels:** water and food for level 1-24 costs 10% of your price, and for level 25-44 half. This is on by default. You can turn it off on the Sales tab.
 - **The right rank:** buyers get the best water and food for their level.
-- **Queue window:** see who is waiting and what they owe. Waive a fee, change the order of the queue, invite, cancel or block.
+- **Queue window:** see who is waiting and what they owe. Waive a fee, change the order of the queue, invite, cancel or block. Hide it if you like: it comes back when an order comes in.
 - **Trades:** fills the trade window with full stacks and checks the gold. Up to 24 stacks per order, spread over several trades.
 - **Portals:** you only open one after it's paid. Once the buyer has arrived, your next press of the button removes them from your group.
 - **Whisper orders:** people can also ask for your prices, their place in the queue or an invite, or cancel. Rather only take shop orders? Untick "Allow whisper orders".

@@ -468,8 +468,8 @@ local HELP = {
         ("One order is at most %d stacks. A trade holds %d, so bigger orders take several trades."):format(ns.MAX_ORDER, ns.MAX_STACKS),
     } },
     { "The queue", {
-        "Yellow means they have been told it's their turn.",
-        "The price is what they still have to pay. Click it to waive the fee, click again to bring it back.",
+        "Every order is a card: who it's for, what they want and what they still have to pay. A yellow edge means they have been told it's their turn.",
+        "The present waives the fee. Click it again to bring the fee back. Point at a card to read the whole order.",
         "Inv invites them to your group. The arrows move them to the front or the back.",
         "x cancels the order and tells them. Right-click x to do it without a whisper. Shift-click x to block them too.",
     } },
@@ -501,6 +501,7 @@ local HELP = {
         "Someone can also trade you without an order. Press the button to add the water or food their gold pays for.",
         "Take a stack out of the trade window and the machine stops adding more by itself in that trade.",
         "You're warned when you run low on portal runes, unless you have Reagent Economy.",
+        "A hidden Queue window comes back when an order comes in, and hides again when the queue is empty and your buyers are through their portal.",
         "The minimap button shows or hides the Queue window. Shift-click it for the shop, right-click it for these settings.",
         "Nothing can be made, traded or hidden during combat.",
     } },

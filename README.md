@@ -41,7 +41,9 @@ Open <http://localhost:8731/tests/> and wait a few seconds. Every line should st
 
 ### Trying it alone in the game
 
-This makes a copy with extra test commands in `test-version/VendingMachine`. Copy that folder to your AddOns folder instead of the normal one.
+Download [VendingMachine-test.zip](https://github.com/pupKinu/VendingMachine/raw/main/test-version/VendingMachine-test.zip): the same addon with extra test commands. Unpack it in your AddOns folder in place of the normal one.
+
+To make that copy yourself, in `test-version/VendingMachine`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests/make-test-version.ps1

@@ -1,8 +1,9 @@
-# Release zips: these go to CurseForge
+# Release zips: these go to CurseForge. Only the test version's zip is kept here.
 *.zip
 
 # Made by tests/make-test-version.ps1
-/test-version/
+/test-version/*
+!/test-version/VendingMachine-test.zip
 
 # Local tools and notes
 /.claude/

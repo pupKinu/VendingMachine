@@ -2052,7 +2052,7 @@ free:SetPoint("BOTTOMRIGHT", -8, 28)
 
 -- The queue list. It's a separate frame because the main one holds a secure
 -- button, which would stop us resizing it in combat.
-local ROWS, ROW_HEIGHT = 8, 34   -- the order on one line, its buttons below
+local ROWS, ROW_HEIGHT = 8, 51   -- a card per order: the name, and below it what they want
 local queue = CreateFrame("Frame", "VendingMachineQueue", UIParent, "BackdropTemplate")
 queue:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, 2)
 queue:SetWidth(240)
@@ -2100,14 +2100,65 @@ local function AddArrow(row, way, tip)
 end
 
 local rows = {}
+do
+local GRAY, YELLOW, GREEN = { 0.35, 0.38, 0.45 }, { 1, 0.82, 0 }, "|cff40ff40%s|r"
+
+-- Nothing to waive when they paid, or when it's free anyway.
+local function CanWaive(order)
+    if order.paid then return false end
+    if order.waived then return not ns.IsFree() end
+    return Cost(order) > 0
+end
+
+local function ClassColor(guid)
+    local class = guid and select(2, GetPlayerInfoByGUID(guid))
+    local color = class and not IsSecret(class) and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+    if color then return color.r, color.g, color.b end
+    return 1, 1, 1
+end
+
+local function ItemIcon(good, level)
+    local rank = BestRank(good, level) or BestRank(good)
+    return rank and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(rank.item)
+end
+
+-- The whole order in words, for when the pictures aren't enough.
+local function CardTip(row)
+    local order = row.order
+    if not order then return end
+    GameTooltip:SetOwner(row, "ANCHOR_TOP")
+    GameTooltip:SetText(order.name)
+    GameTooltip:AddLine((Describe(order):gsub("^%l", string.upper)), 1, 1, 1, true)
+    if order.gift then GameTooltip:AddLine("Includes 1 free stack of water with the portal.", 1, 1, 1) end
+    local cost = order.paid and 0 or Cost(order)
+    GameTooltip:AddLine(order.waived and "Fee waived" or cost > 0 and "Still to pay: " .. Money(cost) or Owed(order) and "Already paid" or "Nothing to pay", 1, 1, 1)
+    if Due(order) < cost then GameTooltip:AddLine("In the next trade: " .. Money(Due(order)), 1, 1, 1) end
+    if order.notified then GameTooltip:AddLine("They know it's their turn.", 1, 0.82, 0) end
+    GameTooltip:Show()
+end
+
+local function HideTip() GameTooltip:Hide() end
+
+local function WaiveTip(row)
+    if not row.order then return end
+    GameTooltip:SetOwner(row.waive, "ANCHOR_TOP")
+    GameTooltip:SetText(row.order.waived and "Charge them after all" or "Waive the fee")
+    GameTooltip:Show()
+end
+
 for i = 1, ROWS do
-    local row = CreateFrame("Frame", "VendingMachineRow" .. i, queue)
-    row:SetSize(224, ROW_HEIGHT - 2)
+    local row = CreateFrame("Frame", "VendingMachineRow" .. i, queue, "BackdropTemplate")
+    row:SetSize(224, ROW_HEIGHT - 3)
     row:SetPoint("TOPLEFT", 8, -8 - (i - 1) * ROW_HEIGHT)
+    row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    row:SetBackdropColor(0, 0, 0, 0.35)
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", function() CardTip(row) end)
+    row:SetScript("OnLeave", HideTip)
 
     row.remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.remove:SetSize(20, 16)
-    row.remove:SetPoint("BOTTOMRIGHT", 0, 0)
+    row.remove:SetSize(20, 20)
+    row.remove:SetPoint("BOTTOMRIGHT", -5, 5)
     row.remove:SetText("x")
     row.remove:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row.remove:SetScript("OnClick", function(_, button)
@@ -2128,12 +2179,42 @@ for i = 1, ROWS do
         if Owed(row.order) then
             Print(row.order.name .. " had already paid " .. Money(row.order.paid and row.order.price or row.order.credit) .. ".")
         end
+        HideTip()
         Refresh()
     end)
+    row.remove:SetScript("OnEnter", function()
+        GameTooltip:SetOwner(row.remove, "ANCHOR_TOP")
+        GameTooltip:SetText("Cancel this order")
+        GameTooltip:AddLine("Right-click: without a whisper", 1, 1, 1)
+        GameTooltip:AddLine("Shift-click: block them too", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    row.remove:SetScript("OnLeave", HideTip)
+
+    -- Waives the fee, or brings it back.
+    row.waive = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.waive:SetSize(20, 20)
+    row.waive:SetPoint("RIGHT", row.remove, "LEFT", -2, 0)
+    row.present = row.waive:CreateTexture(nil, "OVERLAY")   -- the coin is for the price check
+    row.present:SetTexture("Interface\\Icons\\INV_Misc_Gift_01")
+    row.present:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.present:SetSize(14, 14)
+    row.present:SetPoint("CENTER")
+    row.waive:SetScript("OnClick", function()
+        local order = row.order
+        if not order or not CanWaive(order) then return end
+        order.waived = not order.waived or nil
+        order.feeChanged = GetTime() + CLICK_PAUSE
+        Quote(order)
+        Refresh()
+        WaiveTip(row)
+    end)
+    row.waive:SetScript("OnEnter", function() WaiveTip(row) end)
+    row.waive:SetScript("OnLeave", HideTip)
 
     -- Sends them to the back of the queue.
     row.skip = AddArrow(row, "Down", "Skip: move to the back of the queue")
-    row.skip:SetPoint("RIGHT", row.remove, "LEFT", -2, 0)
+    row.skip:SetPoint("TOPRIGHT", -4, -3)
     row.skip:SetScript("OnClick", function()
         local order = row.order
         if not order then return end
@@ -2159,65 +2240,109 @@ for i = 1, ROWS do
         if row.order then Invite(row.order) end
     end)
 
-    -- What they still have to pay. Clicking it waives the fee, or brings it back.
-    row.price = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.price:SetSize(84, 16)
-    row.price:SetPoint("BOTTOMLEFT", 0, 0)
-    row.price:SetScript("OnClick", function()
-        local order = row.order
-        if not order or order.paid or (order.waived and ns.IsFree()) or (not order.waived and Cost(order) == 0) then return end   -- nothing to change
-        order.waived = not order.waived or nil
-        order.feeChanged = GetTime() + CLICK_PAUSE
-        Quote(order)
-        Refresh()
-    end)
-    row.price:SetScript("OnEnter", function(self)
-        local order = row.order
-        if not order then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(order.waived and "Fee waived" or Cost(order) == 0 and "Nothing to pay" or "Still to pay: " .. Money(Cost(order)))
-        if order.gift then GameTooltip:AddLine("Includes 1 free stack of water with the portal.", 1, 1, 1) end
-        if Due(order) < Cost(order) then GameTooltip:AddLine("In the next trade: " .. Money(Due(order)), 1, 1, 1) end
-        if order.waived and not ns.IsFree() then
-            GameTooltip:AddLine("Click to charge them after all.", 1, 1, 1)
-        elseif Cost(order) > 0 and not order.paid then
-            GameTooltip:AddLine("Click to waive the fee.", 1, 1, 1)
-        end
-        GameTooltip:Show()
-    end)
-    row.price:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- The game has no bold letters; an outline makes them heavier.
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    local font, size = row.name:GetFont()
+    if font then row.name:SetFont(font, size, "OUTLINE") end
+    row.name:SetPoint("TOPLEFT", 6, -6)
+    row.name:SetWidth(140)
+    row.name:SetWordWrap(false)
+    row.name:SetJustifyH("LEFT")
 
-    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.text:SetPoint("TOPLEFT", 2, -1)
-    row.text:SetWidth(220)
-    row.text:SetWordWrap(false)
-    row.text:SetJustifyH("LEFT")
+    -- What they still have to pay.
+    row.price = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.price:SetJustifyH("RIGHT")
+
+    -- A picture for each thing, with the number of stacks on it. Each city has its own.
+    row.icons = {}
+    for _, what in ipairs({ "water", "food", "portal" }) do
+        local picture = row:CreateTexture(nil, "ARTWORK")
+        picture:SetSize(20, 20)
+        picture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        picture.count = row:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+        picture.count:SetPoint("BOTTOMRIGHT", picture, "BOTTOMRIGHT", 1, 0)
+        row.icons[what] = picture
+    end
     rows[i] = row
 end
 
-local function UpdateQueue()
-    queue:SetShown(#orders > 0 and not db.hidden)
+local function DrawCard(row, order, position)
+    row.name:SetText(order.name)
+    row.name:SetTextColor(ClassColor(order.guid))
+    -- A yellow edge means they've been told it's their turn.
+    local edge = order.notified and YELLOW or GRAY
+    row:SetBackdropBorderColor(edge[1], edge[2], edge[3])
+
+    local x = 6
+    for _, what in ipairs({ "water", "food", "portal" }) do
+        local picture, icon = row.icons[what], nil
+        local count = what == "portal" and (order.city and 1 or 0) or order.items[what] or 0
+        if what ~= "portal" then
+            icon = count > 0 and ItemIcon(what, order.level)
+        elseif order.city then
+            icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(order.city.spell)
+        end
+        picture:SetShown(count > 0)
+        picture.count:SetText(what ~= "portal" and count > 0 and count or "")
+        if count > 0 then
+            picture:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+            picture:SetPoint("BOTTOMLEFT", x, 5)
+            x = x + 24
+        end
+    end
+
+    local cost = order.paid and 0 or Cost(order)
+    row.price:SetText(cost > 0 and Money(cost) or Owed(order) and GREEN:format("paid")
+        or db.charge and GREEN:format("free") or "")
+    local waive = CanWaive(order)
+    row.waive:SetShown(waive)
+    row.present:SetDesaturated(order.waived and true or false)
+    row.price:SetPoint("RIGHT", waive and row.waive or row.remove, "LEFT", -5, 0)
+
+    row.first:SetShown(position > 1)
+    row.skip:SetShown(position < #orders)
+    row.invite:SetShown(not InMyGroup(order))
+end
+
+function ns.UpdateQueue()
+    queue:SetShown(#orders > 0 and frame:IsShown())
     for i, row in ipairs(rows) do
         local order = orders[i]
         row.order = order
         row:SetShown(order ~= nil)
-        if order then
-            local what = order.service == "portal" and order.city.name
-                or JoinGoods(order.items, " + ", function(good, n) return n .. " " .. good end) .. (order.city and " + " .. order.city.name or "")
-            -- Yellow means they've been told it's their turn.
-            row.text:SetText(("%s%d. %s: %s|r"):format(order.notified and "|cffffd100" or "|cffffffff", i, order.name, what))
-            local cost = order.paid and 0 or Cost(order)
-            row.price:SetText(cost > 0 and Money(cost) or Owed(order) and "|cff40ff40paid|r" or "|cff40ff40free|r")
-            row.price:SetShown(db.charge or cost > 0 or Owed(order))   -- otherwise only what's left from before
-            row.first:SetShown(i > 1)
-            row.skip:SetShown(i < #orders)
-            row.invite:SetShown(not InMyGroup(order))
-        end
+        if order then DrawCard(row, order, i) end
     end
     more:SetText(#orders > ROWS and ("+ %d more"):format(#orders - ROWS) or "")
-    queue:SetHeight(16 + math.min(#orders, ROWS) * ROW_HEIGHT + (#orders > ROWS and 14 or 0))
+    local height = 13 + math.min(#orders, ROWS) * ROW_HEIGHT + (#orders > ROWS and 14 or 0)
+    queue:SetHeight(height)
+    -- Below the window, unless it would leave the screen there and has more room above.
+    local bottom, top, screen = frame:GetBottom(), frame:GetTop(), UIParent:GetHeight()
+    local above = bottom and top and screen and bottom < height and screen - top > bottom or false
+    if queue.above ~= above then
+        queue.above = above
+        queue:ClearAllPoints()
+        queue:SetPoint(above and "BOTTOMLEFT" or "TOPLEFT", frame, above and "TOPLEFT" or "BOTTOMLEFT", 0, above and -2 or 2)
+    end
 end
 
+-- A hidden window comes back for a new order, and leaves once everyone is served
+-- and gone. `ns.popped` is that; `db.hidden` stays what the mage chose. The game
+-- doesn't allow this in combat, so then it happens afterwards.
+function ns.PopUp()
+    for _, order in ipairs(orders) do
+        if not order.seen then
+            order.seen = true
+            if db.hidden then ns.popped = true end
+        end
+    end
+    if ns.popped and #orders == 0 and #Leaving() == 0 then
+        local waiting = false   -- for someone to walk through our portal
+        for _, t in ipairs(travelers) do waiting = waiting or not t.arrived end
+        if not waiting then ns.popped = nil end
+    end
+    if not InCombatLockdown() then frame:SetShown(not db.hidden or ns.popped or false) end
+end
+end
 local ATTRIBUTE = { spell = "spell", item = "item", macro = "macrotext" }
 
 -- The game may only know someone's level a moment after they whisper.
@@ -2283,6 +2408,7 @@ function Refresh()
     CheckClosedTrade()
     UpdateLevels()
     CheckTravelers()
+    ns.PopUp()
     action = NextAction()
     -- Waiting anyway? Then the button is free to say goodbye.
     if db.on and not trade and not InCombatLockdown() and (action.kind == "none" or action.kind == "trade" or action.kind == "invite") then
@@ -2315,7 +2441,7 @@ function Refresh()
     if db.sellPortals then prices[#prices + 1] = db.charge and "portal " .. Money(db.portalPrice) or "portals" end
     title:SetText(db.on and not ns.IsOpen() and "|cffff6040" .. ns.ClosedReason() .. "|r" or db.free and "|cff40ff40Free Mode: no charge|r" or (table.concat(prices, ", "):gsub("^%l", string.upper)))
     free:SetText(db.free and "Stop Free Mode" or "Start Free Mode")
-    UpdateQueue()
+    ns.UpdateQueue()
     ns.UpdateAdButton(ad, "CHANNEL")
     ns.UpdateAdButton(yell, "YELL")
     footer:SetText(("%d in queue"):format(#orders)
@@ -2430,7 +2556,7 @@ bubble:SetScript("OnClick", function(_, button)
     elseif button == "RightButton" then
         ns.ToggleOptions()
     else
-        ns.commands[db.hidden and "show" or "hide"]()
+        ns.commands[frame:IsShown() and "hide" or "show"]()
         Refresh()
     end
 end)
@@ -2851,10 +2977,10 @@ end
 
 local function SetHidden(hidden)
     if InCombatLockdown() then Print("the game doesn't allow showing or hiding the window in combat.") return end
-    db.hidden = hidden
+    db.hidden, ns.popped = hidden, nil
     frame:SetShown(not hidden)
     if hidden then
-        Print("window hidden, click the minimap button to bring it back." .. (ns.IsOpen() and " I'm still taking orders; /vm pause stops that." or ""))
+        Print("window hidden. " .. (ns.IsOpen() and "It comes back when an order comes in, or when you click the minimap button. /vm pause stops new orders." or "Click the minimap button to bring it back."))
     end
 end
 
