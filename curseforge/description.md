@@ -44,4 +44,5 @@ Useful commands: `/vm start`, `/vm pause`, `/vm show`, `/vm hide`, `/vm list`, `
 - Leave your group before you order, so the mage can invite you.
 - The addon, its whispers and its keywords are in English. It was made for the English game client. You can change the item keywords.
 - Nothing can be made or traded during combat.
-- This is a beta. If something goes wrong, please leave a comment with what you were doing and any error message. Type `/console scriptErrors 1` to see errors.
+- This is a beta. If something goes wrong, please leave a comment or [open an issue on GitHub](https://github.com/pupKinu/VendingMachine/issues) with what you were doing and any error message. Type `/console scriptErrors 1` to see errors.
+- The code is open source (MIT): [github.com/pupKinu/VendingMachine](https://github.com/pupKinu/VendingMachine).
