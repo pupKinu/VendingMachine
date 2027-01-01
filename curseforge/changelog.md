@@ -1,3 +1,7 @@
+## 2.0.28
+
+- Mages: on a flight path you're closed until you land. The shop doesn't list you in zones you fly through, and people who whisper you for something hear that you're only passing
+
 ## 2.0.27
 
 - Mages: a new look for the queue, with a card for every order

@@ -31,6 +31,7 @@ UISpecialFrames = {}; UIParent = widget(); SlashCmdList = {}; ERR_TRADE_COMPLETE
 W.tickers = {}; W.tick = function() for _, f in ipairs(W.tickers) do f() end end
 C_Timer = { NewTicker = function(_, f) W.tickers[#W.tickers + 1] = f end }
 function UnitIsDeadOrGhost() return W.dead or false end
+function UnitOnTaxi() return W.taxi or false end
 function UnitIsAFK() return W.afk or false end
 function IsInInstance() return W.instance or false end
 function SetPortraitTexture(_, unit) W.portrait = unit end
@@ -972,6 +973,19 @@ test("provider: settings window", function()
 end)
 test("offer: prices, cities and queue, only to the same zone", function()
     reset(); ask("Qin"); eq(sentTo("Qin", "O"), "O~77~5000~5000~10000~2~0~7~7~-~-"); ask("Qol", "Ironforge"); eq(sentTo("Qol", "O"), nil)
+end)
+test("flight path: not listed, no orders, one sorry per flight", function()
+    reset(); W.taxi = true; tick(); eq(ns.IsOpen(), false); has(vend.text, "On a flight path"); eq(widgets.VendingMachineAdButton.enabled, false)
+    local n = #W.addon; ask("Fly1"); eq(#W.addon, n); order("Fly2", "901", 1, 0, 0, 5000); has(sentTo("Fly2", "N"), "only flying through your zone"); eq(row(1), false)
+    n = #W.sent; whisper("Fly3", "hello there"); eq(#W.sent, n); whisper("Fly3", "2 water pls"); eq(last(), "[Vending Machine] I'm sorry, I'm only flying through your zone."); whisper("Fly3", "port to if?"); eq(#W.sent, n + 1); eq(row(1), false)
+    vm("whisperorders"); whisper("Fly4", "2 water"); eq(#W.sent, n + 1); vm("whisperorders"); vm("provider off"); whisper("Fly4", "2 water"); eq(#W.sent, n + 1); vm("provider always")
+    W.taxi = nil; tick(); eq(ns.IsOpen(), true); ask("Fly1"); assert(sentTo("Fly1", "O")); whisper("Fly3", "2 water"); has(last(), "Got it: 2 stacks")
+    W.taxi = true; tick(); whisper("Fly5", "price?"); has(last(), "only flying through"); W.taxi = nil; tick(); W.taxi = true; tick(); whisper("Fly5", "price?"); has(last(), "only flying through"); eq(W.sent[#W.sent][1], "Fly5"); W.taxi = nil
+end)
+test("flight path: the queue waits until we land", function()
+    reset(); stock(1); whisper("Fla", "1 water"); has(last(), "ready"); whisper("Flb", "port if"); W.taxi = true; tick(); local n = #W.sent
+    for _ = 1, 20 do tick(60) end; eq(#W.sent, n); has(card(1), "Fla"); whisper("Fla", "how long?"); has(last(), "kept your order for 1 stack of water"); whisper("Fla", "cancel"); has(last(), "cancelled")
+    n = #W.sent; tick(); tick(); eq(#W.sent, n); W.taxi = nil; tick(); eq(W.sent[#W.sent][1], "Flb"); has(last(), "It's your turn")
 end)
 test("offer: nothing while we can't serve", function()
     reset(); local n = #W.addon; for _, k in ipairs({ "dead", "afk", "instance", "combat", "locked", "follower" }) do W[k] = true; if k == "follower" then W.group.Zed = true end; ask("Qua" .. k); W[k] = nil end

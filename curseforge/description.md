@@ -16,7 +16,7 @@ The shop only finds mages who also use Vending Machine. You can still whisper an
 
 ## For mages
 
-Choose in `/vm` when you're a provider: never, only in cities, or always. Orders come in from the shop and by whisper, such as "2 water" or "port to sw". Then you keep pressing one button. It always shows the next step: conjure, drink, trade, accept or open a portal.
+Choose in `/vm` when you're a provider: never, only in cities, or always. On a flight path you're closed until you land. Orders come in from the shop and by whisper, such as "2 water" or "port to sw". Then you keep pressing one button. It always shows the next step: conjure, drink, trade, accept or open a portal.
 
 The game wants a click or key press for every spell and every accepted trade, so the addon can't do those by itself. You can bind the button to a key.
 

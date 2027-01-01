@@ -450,6 +450,7 @@ local HELP = {
         "The shop only shows you to people in your own zone.",
         "A shop order for water, food and a portal is one line in your queue. They pay for all of it when you trade the water and food, and then you open the portal.",
         "When a shop buyer cancels, you get a line in your chat.",
+        "On a flight path you're closed until you land. The shop doesn't list you, and people who whisper for something hear once that you're only flying through.",
         "Closed means closed: no shop orders and no whisper orders. People already in your queue are still served, and you can still click requests yourself.",
         "Untick \"Allow whisper orders\" on the Sales tab to only take orders from the shop. People in your queue can still whisper \"inv\", \"cancel\" or \"how long\".",
         "The shop also skips you while you're in combat, dead, away, in a dungeon, or can't invite anyone.",

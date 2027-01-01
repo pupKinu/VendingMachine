@@ -295,14 +295,21 @@ local function MyCity()
     end
 end
 
+-- On a flight path we only pass through zones, so we can't serve anyone there.
+function ns.Flying()
+    local flying = UnitOnTaxi and UnitOnTaxi("player")
+    return not IsSecret(flying) and flying and true or false
+end
+
 -- Do we take new orders, from the shop and by whisper? `db.provider` is "off",
 -- "city" or "always". Whoever is in the queue already is still served when closed.
 function ns.IsOpen()
-    return db and db.on and (db.provider == "always" or db.provider == "city" and MyCity() ~= nil) or false
+    return db and db.on and not ns.Flying() and (db.provider == "always" or db.provider == "city" and MyCity() ~= nil) or false
 end
 
 function ns.ClosedReason()
-    return not db.on and "Paused" or db.provider == "off" and "Closed: not a provider" or "Closed: not in a city"
+    return not db.on and "Paused" or db.provider == "off" and "Closed: not a provider"
+        or ns.Flying() and "Closed: on a flight path" or "Closed: not in a city"
 end
 
 -- The cities we can open a portal to, without the one we're in. If that is the
@@ -587,7 +594,7 @@ end
 
 -- Can this order be handed over right now, without conjuring first?
 local function CanServeNow(order)
-    if trade or InCombatLockdown() then return false end
+    if trade or InCombatLockdown() or ns.Flying() then return false end
     if not db.expire and order.service == "goods" then
         local ready = false
         WalkGoods(function(other, short) if other == order then ready = not short end end)
@@ -606,7 +613,8 @@ end
 local lastCheck = 0
 local function PauseExpiry()
     local now = GetTime()
-    if not db.on or InCombatLockdown() or ChatLocked() then
+    if not ns.Flying() then ns.toldFlying = {} end
+    if not db.on or InCombatLockdown() or ChatLocked() or ns.Flying() then
         for _, order in ipairs(orders) do
             if order.notified then order.notified = order.notified + now - lastCheck end
         end
@@ -901,6 +909,21 @@ local function ReplyStatus(name, order, position)
     end
 end
 
+-- Someone whispers while we're on a flight path. New buyers hear it once per flight.
+ns.toldFlying = {}
+function ns.ReplyFlying(name, p, talk)
+    local order = FindOrder(name)
+    if order then
+        if p.status or p.goods or p.portal then
+            Reply(name, "I'm on a flight path right now, but I've kept your order for " .. Describe(order) .. ".")
+        end
+    elseif (p.goods or p.portal or p.price and p.words <= 4 or talk and not p.no) and not ns.toldFlying[name]
+        and db.provider ~= "off" and (db.whisperOrders or talk) then
+        ns.toldFlying[name] = true
+        Reply(name, "I'm sorry, I'm only flying through your zone.")
+    end
+end
+
 -- Did this message answer the question we asked?
 local ANSWERS = {
     manners = function(p) return p.polite end,
@@ -942,6 +965,11 @@ local function OnWhisper(message, sender, guid)
     local fromShop = ns.shopBuyers[name]   -- they whisper now, so we whisper back
     if fromShop and (p.cancel or p.invite or p.goods or p.portal or p.price or p.status) then fromShop.whisper = true end
     if p.cancel then Cancel(name) return end
+    -- Requests we click ourselves and invites for people in the queue still work.
+    if ns.Flying() and not (talk and talk.clicked) and not (p.invite and FindOrder(name)) then
+        ns.ReplyFlying(name, p, talk)
+        return
+    end
     -- Closed, or no orders by whisper: only for those already in the queue, or people we whispered first.
     if not (talk and talk.clicked) and not (ns.IsOpen() and (db.whisperOrders or talk and talk.approached)) then
         local order, position = FindOrder(name)
@@ -1101,7 +1129,7 @@ function ns.ShopOrder(o)
         end
     end
     local offer, guid, level = ns.ShopOffer(o.name, o.guid, o.level)
-    if not offer then return nil, "This mage just closed." end
+    if not offer then return nil, ns.Flying() and "This mage is only flying through your zone." or "This mage just closed." end
     for _, good in ipairs(ns.GOOD_LIST) do
         if (o.items[good] or 0) > 0 and not offer[good] then return nil, "This mage can't make " .. good .. " for you any more." end
     end
@@ -1301,7 +1329,7 @@ local function FinishApproach(a, busy)
     local request = { service = "portal", guid = a.guid, items = {}, city = a.city, polite = true, nudged = true,
         invited = a.invited, justInvited = a.invited, clicked = true }
     -- The first in the queue hears about the invite in the same sentence as the price.
-    local first = a.city and #orders == 0 and not trade and not InCombatLockdown()
+    local first = a.city and #orders == 0 and not trade and not InCombatLockdown() and not ns.Flying()
     Submit(name, request, a.intro .. ((first or a.problem or InMyGroup(a)) and "" or "I've sent you a group invite. "))
     local order = FindOrder(name, "portal")
     if order then
@@ -1832,6 +1860,8 @@ local function NextAction()
         return (ns.IsOpen() or FindUnpaid(trade)) and NextForTrade() or Idle(ns.ClosedReason())
     end
 
+    if ns.Flying() then return Idle(db.provider == "off" and ns.ClosedReason() or "On a flight path") end
+
     DropExpired()
     local order = orders[1]
     local prepare = order and not db.expire and NextForAll()
@@ -1857,6 +1887,7 @@ local function NotifyFront()
     AnnounceClicks()
     CheckInvites()
     CheckApproaches()
+    if ns.Flying() then return end   -- nobody can come to us now; they hear it after landing
     local order = orders[1]
     if not order or trade or order.announce then return end
     if order.delivered and lastTrade and GetTime() - lastTrade.closed < 1 then return end   -- let the bags settle
@@ -2618,7 +2649,7 @@ function events.PLAYER_LOGIN()
     if db.key then SetOverrideBindingClick(frame, false, db.key, "VendingMachineButton") end
     C_Timer.NewTicker(0.5, function() Refresh() end)
     Print(db.provider == "off" and "click the minimap button to order from a mage. To sell things yourself, choose when you're a provider in /vm."
-        or db.on and (ns.IsOpen() and "on, and taking orders." or "on. You're open for orders once you're in a city.") .. " Type /vm for settings."
+        or db.on and (ns.IsOpen() and "on, and taking orders." or ns.Flying() and "on. You can take orders after landing." or "on. You're open for orders once you're in a city.") .. " Type /vm for settings."
         or "still paused. Press the start button or type /vm start.")
 end
 
