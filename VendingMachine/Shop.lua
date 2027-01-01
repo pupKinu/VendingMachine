@@ -15,6 +15,8 @@ local ANSWER_WAIT = 5     -- seconds a mage gets to confirm an order
 local SKIP_TIME = 120     -- seconds we leave out a mage who didn't
 local TOAST_TIME = 8      -- seconds the "You ordered from" popup stays
 local FASTER_COST = 1.1   -- a shorter queue is offered if it costs at most 10% more
+local LOOK_TIME = 4       -- seconds we wait for mages to answer before we say that there are none
+local POST_GAP = 60       -- seconds between two requests in chat
 local JOIN_DELAY = 10     -- seconds after login, at least
 local SETTLE_TIME = 5     -- seconds the list of channels has to stay the same before we join
 local JOIN_ANYWAY = 60    -- seconds after login that we stop waiting for General
@@ -31,6 +33,7 @@ local active              -- the order we placed: { mage, id, total, queue, fast
                           -- with `due` for what is still to pay
 local lastId              -- the one before that
 local message             -- what the window says about it
+local released            -- the same text, if it says that the mage went away and let our order go
 -- Our two questions: what we would pay, and what mages ask from anyone. The token tells the
 -- answers apart, and our own questions from others'. `waiting` means it still has to be sent.
 local shopAsk = { token = tostring(math.random(100000, 499999999)), at = -60, openedAt = 0 }
@@ -248,10 +251,48 @@ local function Lowest(what, city)
     return low
 end
 
+-- Did nobody answer? Then the order can go to Trade (Local) or General instead. Our question
+-- may still have to wait for the channel after login, but not forever.
+local function Alone()
+    if active or CountMages() > 0 then return false end
+    local open = GetTime() - shopAsk.openedAt
+    return open >= LOOK_TIME and not (shopAsk.waiting and open < SOON_TIME)
+end
+
+-- "LF mage: 2 stacks of water and a portal to Ironforge, please!" The addons of mages can read it too.
+local function RequestText()
+    local parts, level = {}, Me()
+    for _, good in ipairs(ns.GOOD_LIST) do
+        if cart[good] > 0 then parts[#parts + 1] = ns.Stacks(cart[good]) .. " of " .. good end
+    end
+    if #parts > 0 and level > 0 and level < 60 then parts[#parts] = parts[#parts] .. " (lvl " .. level .. ")" end
+    if cart.city then parts[#parts + 1] = "a portal to " .. cart.city.name end
+    local final = table.remove(parts)
+    return "LF mage: " .. (#parts > 0 and table.concat(parts, ", ") .. " and " or "") .. final .. ", please!"
+end
+
+-- Only from a click: the game doesn't allow public messages otherwise.
+local postedAt, postedIn = -POST_GAP, nil
+local function Post()
+    local id, channel = ns.AskChannel()
+    if not Alone() or Empty() or not id or ns.ChatLocked() or GetTime() - postedAt < POST_GAP then return end
+    postedAt, postedIn, message = GetTime(), channel, nil
+    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+    send(RequestText(), "CHANNEL", nil, id)
+end
+
 -- Why nobody can do this order.
 local function Problem()
     if CountMages() == 0 then
-        if shopAsk.waiting or GetTime() - shopAsk.openedAt < 4 then return "Looking for mages..." end
+        if not active and not Alone() then return "Looking for mages..." end
+        local _, channel = ns.AskChannel()
+        if channel and GetTime() - postedAt < POST_GAP then
+            return ("You asked in %s, so a mage may whisper you now. I'll keep looking for mages with this addon too."):format(postedIn)
+        elseif channel and Empty() then
+            return ("No open mages with this addon here right now. Pick what you need, and you can ask for it in %s."):format(channel)
+        elseif channel then
+            return ("No open mages with this addon here right now. You can ask in %s instead:\n\"%s\""):format(channel, RequestText())
+        end
         return ns.MyCity() and "No open mages with this addon in this city right now. I'll keep looking."
             or "No open mages with this addon in this zone. Try a capital city."
     end
@@ -430,6 +471,15 @@ end
 function on.D(p)
     if not active or p[2] ~= active.id then return end
     local cancelled = active.cancelling
+    if p[3] == "away" and not cancelled then   -- keep what we still want, to order it from someone else
+        offers[active.mage] = nil
+        cart.water, cart.food, cart.city = Whole(p[4]) or 0, Whole(p[5]) or 0, ns.CITIES[Whole(p[6]) or 0]
+        released = active.mage .. " is away, so they let your order go."
+        message = released
+        Finish()
+        if not ns.shop:IsShown() then Print("your order is still filled in. Open the shop to get it from another mage.") end
+        return
+    end
     if cancelled then message = "Order cancelled." elseif not message then message = "This order is closed." end
     Finish()
     if not cancelled then cart.water, cart.food, cart.city = 0, 0, nil end
@@ -452,6 +502,13 @@ end
 function ns.ShopDue(name, buyer) To(name, ("T~%s~%d"):format(buyer.id, buyer.due)) end
 function ns.ShopKept(name, buyer) To(name, "K~" .. buyer.id) end
 function ns.ShopDone(name, buyer) To(name, "D~" .. buyer.id) end
+
+-- We went AFK. `left` is what they still wanted.
+function ns.ShopReleased(name, buyer, left)
+    local city = 0
+    for i, other in ipairs(ns.CITIES) do if other == left.city then city = i end end
+    To(name, ("D~%s~away~%d~%d~%d"):format(buyer.id, left.water, left.food, city))
+end
 
 ---------------------------------------------------------------- asking who is open
 
@@ -584,8 +641,13 @@ local status = Text(shop, "GameFontHighlight", 16, -292, 488)
 local buy = CreateFrame("Button", "VendingMachineShopBuy", basket, "UIPanelButtonTemplate")
 buy:SetSize(256, 28)
 buy:SetPoint("BOTTOMLEFT", 12, 10)
+-- Without open mages this button asks in chat instead. A click right after it changed was
+-- meant for what it said before, so that one does nothing.
+buy.changedAt = -60
 buy:SetScript("OnClick", function()
-    Buy()
+    if GetTime() - buy.changedAt >= 1 then
+        if buy.asks then Post() else Buy() end
+    end
     Update()
 end)
 
@@ -599,6 +661,7 @@ faster:SetScript("OnClick", function()
     Update()
 end)
 faster:Hide()
+
 
 local function AddItemButton(name, icon, click)
     local button = CreateFrame("Button", "VendingMachineShop" .. name, shop, "UIPanelButtonTemplate")
@@ -816,6 +879,7 @@ function Update()
         button:SetEnabled(not active and available)
         y = y - 32
     end
+    local alone = Alone()   -- then everything can be picked, to ask for it in chat
     local reachable = {}
     for _, city in ipairs(Cities()) do reachable[city] = true end
     if cart.city and not reachable[cart.city] and not active then cart.city = nil end   -- we're there now
@@ -824,7 +888,7 @@ function Update()
         button:SetShown(reachable[city] or false)
         if reachable[city] then
             -- One portal per order: the rest waits until this one is taken out again.
-            local found = Lowest("portal", city) ~= nil
+            local found = alone or Lowest("portal", city) ~= nil
             button:SetText(Label(city.name, found and (not cart.city or cart.city == city)))
             Place(button, found and not cart.city)
         end
@@ -834,12 +898,12 @@ function Update()
     y = y - 46
     for _, good in ipairs(ns.GOOD_LIST) do
         local item, button = ItemFor(good), goodButtons[good]
-        button:SetText(Label(ItemName(item) .. " x20", Lowest(good)))
+        button:SetText(Label(ItemName(item) .. " x20", alone or Lowest(good)))
         if button.item ~= item and C_Item and C_Item.GetItemIconByID then
             button.item = item
             button.picture:SetTexture(C_Item.GetItemIconByID(item.item))
         end
-        Place(goodButtons[good], Lowest(good) ~= nil)
+        Place(goodButtons[good], alone or Lowest(good) ~= nil)
     end
 
     local pick = active or not Empty() and Pick() or nil
@@ -859,6 +923,9 @@ function Update()
     for _, line in pairs(lines) do line.less:SetEnabled(not active) end
 
     faster:Hide()
+    local _, channel = ns.AskChannel()
+    local asks = alone and channel ~= nil
+    if asks ~= (buy.asks or false) then buy.asks, buy.changedAt = asks, GetTime() end
     if active then
         offerText:SetText("From " .. active.mage)
         totalText:SetText(ToPay())
@@ -882,7 +949,15 @@ function Update()
         buy:SetText(kind .. ": " .. Money(pick.total))
     end
     buy:SetEnabled(pick ~= nil and not blocked)
-    status:SetText(blocked and "You're in a group. Leave it first, so the mage can invite you."
+    if asks then
+        local wait = math.ceil(POST_GAP - (GetTime() - postedAt))
+        buy:SetText(wait > 0 and ("Ask again in %d"):format(wait) or "Ask in " .. channel)
+        buy:SetEnabled(wait <= 0 and not Empty() and not ns.ChatLocked())
+    end
+    status:SetText(message and message == released and message .. "\n" .. (blocked and "Leave the group first, so another mage can invite you."
+            or pick and "You can order it from " .. pick.name .. " instead." or not Empty() and Problem() or "")
+        or blocked and "You're in a group. Leave it first, so the mage can invite you."
+        or message and asks and not Empty() and message .. "\n" .. Problem()   -- they have to see what they'd post
         or message
         or not Empty() and not pick and Problem()
         or CountMages() == 0 and Problem()

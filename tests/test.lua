@@ -949,7 +949,7 @@ local function sentTo(n, start) for i = #W.addon, 1, -1 do local m = W.addon[i];
 local function ask(n, zone, level) W.now = W.now + 5; hear(n, ("Q~77~0~%s~%d~G-%s"):format(zone or "Stormwind City", level or 60, n)) end
 local function order(n, id, water, food, city, total, zone) W.now = W.now + 5; hear(n, ("B~%s~0~%s~60~G-%s~%d~%d~%d~%d"):format(id, zone or "Stormwind City", n, water, food, city, total)) end
 local S = function(n) return widgets["VendingMachineShop" .. n] end
-local function press(n) local b = S(n); assert(b.enabled ~= false, n .. " is disabled"); b.scripts.OnClick(b) end
+local function press(n) local b = S(n); if n == "Buy" then W.now = W.now + 1 end assert(b.enabled ~= false, n .. " is disabled"); b.scripts.OnClick(b) end
 local function statusText() for _, f in ipairs(W.strings) do if f.point and f.point[2] == 16 and f.point[3] == -292 then return f.text or "" end end end
 
 test("provider: older users stay open everywhere", function() eq(VendingMachineDB.provider, "always"); assert(not VendingMachineDB.hidden) end)
@@ -986,6 +986,27 @@ test("flight path: the queue waits until we land", function()
     reset(); stock(1); whisper("Fla", "1 water"); has(last(), "ready"); whisper("Flb", "port if"); W.taxi = true; tick(); local n = #W.sent
     for _ = 1, 20 do tick(60) end; eq(#W.sent, n); has(card(1), "Fla"); whisper("Fla", "how long?"); has(last(), "kept your order for 1 stack of water"); whisper("Fla", "cancel"); has(last(), "cancelled")
     n = #W.sent; tick(); tick(); eq(#W.sent, n); W.taxi = nil; tick(); eq(W.sent[#W.sent][1], "Flb"); has(last(), "It's your turn")
+end)
+test("away: closed, one sorry, and open again once back", function()
+    reset(); tick(5); W.afk = true; tick(); eq(ns.IsOpen(), false); has(vend.text, "Away"); local n = #W.addon; ask("Aw1"); eq(#W.addon, n); order("Aw2", "911", 1, 0, 0, 5000); has(sentTo("Aw2", "N"), "away right now"); eq(row(1), false)
+    n = #W.sent; whisper("Aw3", "hello there"); eq(#W.sent, n); whisper("Aw3", "2 water"); eq(last(), "[Vending Machine] I'm sorry, I'm away for a moment."); whisper("Aw3", "port if"); eq(#W.sent, n + 1); eq(row(1), false)
+    tick(5); W.afk = nil; tick(); eq(ns.IsOpen(), true); whisper("Aw3", "2 water"); has(last(), "Got it")
+end)
+test("away: unpaid orders are let go and told once, paid ones and our own party stay", function()
+    reset(); tick(5); whisper("Ap1", "port sw"); W.npc = "Ap1"; fire("TRADE_SHOW"); W.gold = 10000; tick(); click(); finish(); whisper("Ap2", "2 water"); order("Ap3", "912", 1, 2, 2, 25000)
+    local old, lines = print, {}; print = function(t) lines[#lines + 1] = t end; local n = #W.sent; W.afk = true; tick(); tick(); print = old
+    eq(#W.sent, n + 1); eq(W.sent[#W.sent][1], "Ap2"); has(last(), "let your order go. Whisper me again later"); has(sentTo("Ap3", "S"), "let your order go."); eq(sentTo("Ap3", "D"), "D~912~away~1~2~2")
+    has(card(1), "Ap1"); eq(row(2), false); has(table.concat(lines, "\n"), "let these orders go: Ap2 (2 stacks of water), Ap3 (1 stack of water"); whisper("Ap1", "how long?"); has(last(), "kept your order for a portal")
+    for _ = 1, 20 do tick(60) end; has(card(1), "Ap1"); W.afk = nil; tick(); has(vend.text, "Ap1"); reset()
+end)
+test("away: the free water is not counted as ordered, and a delivered part is left out", function()
+    reset(); tick(5); drinks(true); W.classes = { Ag = "PRIEST" }; order("Ag", "913", 0, 1, 2, 15000); W.afk = true; tick(); eq(sentTo("Ag", "D"), "D~913~away~0~1~2"); tick(5); W.afk = nil; tick(); drinks(false); W.classes = nil
+    stock(6); order("Ah", "914", 8, 0, 0, 40000); W.group.Ah = true; tick(); sell("Ah", 30000); click(); finish(); tick(5); W.afk = true; tick(); eq(sentTo("Ah", "D"), "D~914~away~2~0~0"); W.afk = nil; tick(5); tick(); reset()
+end)
+test("away: our own whisper ending AFK doesn't open us, moving or a click does", function()
+    reset(); tick(5); local moving = IsPlayerMoving; whisper("Ao1", "1 water"); W.afk = true; tick(); has(last(), "let your order go"); W.afk = nil; tick(); tick(60); eq(ns.IsOpen(), false)
+    IsPlayerMoving = function() return true end; tick(); eq(ns.IsOpen(), true); IsPlayerMoving = moving
+    W.afk = true; tick(); eq(ns.IsOpen(), false); click(); eq(ns.IsOpen(), true); tick(); eq(ns.IsOpen(), true); W.afk = nil; tick(); W.afk = true; tick(); eq(ns.IsOpen(), false); tick(5); W.afk = nil; tick(); eq(ns.IsOpen(), true)
 end)
 test("offer: nothing while we can't serve", function()
     reset(); local n = #W.addon; for _, k in ipairs({ "dead", "afk", "instance", "combat", "locked", "follower" }) do W[k] = true; if k == "follower" then W.group.Zed = true end; ask("Qua" .. k); W[k] = nil end
@@ -1062,7 +1083,7 @@ test("shop: follows the order until it's done", function()
 end)
 test("shop: item buttons show no prices, and are gray when nobody has it", function()
     offer("Dov", "700~-~-~~0"); eq(S("water").text, "Crystal Water x20"); for _, n in ipairs({ "water", "food", "Ironforge" }) do assert(not S(n).text:find("%d+[gsc]"), S(n).text) end
-    tick(60); has(S("water").text, "|cff808080"); eq(S("water").enabled, false); eq(S("Ironforge").enabled, false); offer("Dov", "700~-~-~~0"); eq(S("water").text, "Crystal Water x20"); press("water"); local shown = false; for _, f in ipairs(W.strings) do shown = shown or f.text == "Total: 7s" end; eq(shown, true)
+    tick(60); offer("Dov", "-~5000~-~~0"); has(S("water").text, "|cff808080"); eq(S("water").enabled, false); eq(S("Ironforge").enabled, false); offer("Dov", "700~-~-~~0"); eq(S("water").text, "Crystal Water x20"); press("water"); local shown = false; for _, f in ipairs(W.strings) do shown = shown or f.text == "Total: 7s" end; eq(shown, true)
 end)
 test("shop: one portal per order, the others wait until it is taken out", function()
     offer("Gate", "9000~9000~10000~23~0"); press("Ironforge"); eq(S("Darnassus").enabled, false); eq(S("Ironforge").enabled, false); has(S("Darnassus").text, "|cff808080"); eq(S("water").enabled, true); eq(S("food").enabled, true)
@@ -1084,7 +1105,7 @@ test("shop: cancelling a paid order keeps it, and a refusal doesn't lock the mag
     press("Buy"); local id = sentTo("Cx", "B"):match("^B~(%d+)"); hear("Cx", "N~" .. id .. "~No|cffff0000."); has(statusText(), "Nocffff0000. Dov can"); offer("Cx", "500~5000~10000~2~1"); eq(S("Buy").enabled, true)
     press("Buy"); id = sentTo("Cx", "B"):match("^B~(%d+)"); hear("Cx", "A~" .. id .. "~5000~1"); press("Buy"); eq(S("Buy").enabled, false); hear("Cx", "S~" .. id .. "~kept"); hear("Cx", "K~" .. id); tick(9); eq(S("Buy").text, "Cancel order"); hear("Cx", "D~" .. id); press("water")
 end)
-test("shop: another zone forgets the mages", function() W.zone = "Ironforge"; widgets.VendingMachineShopEvents.scripts.OnEvent(nil, "ZONE_CHANGED_NEW_AREA"); tick(5); eq(S("Buy").enabled, false); eq(S("Stormwind").shown, true); eq(S("Ironforge").shown, false); W.zone = nil end)
+test("shop: another zone forgets the mages", function() W.zone = "Ironforge"; widgets.VendingMachineShopEvents.scripts.OnEvent(nil, "ZONE_CHANGED_NEW_AREA"); tick(5); has(S("Buy").text, "Ask in"); eq(S("Stormwind").shown, true); eq(S("Ironforge").shown, false); W.zone = nil end)
 test("shop: a second button for a shorter queue, if it costs a little more", function()
     local function lless() for _ = 1, 9 do local l = S("Linewater"); if l.shown then l.less.scripts.OnClick(l.less) end end end
     lless(); offer("Cheap", "5000~5000~-~~5"); offer("Quick", "5400~5000~-~~1"); offer("Dear", "5600~5000~-~~0"); press("water")
@@ -1141,6 +1162,20 @@ test("shop: a reminder of the order and what to pay while the window is closed",
     hear("Rem", "S~" .. id .. "~It's ready"); eq(t.news.text, "Rem: It's ready"); hear("Rem", "T~" .. id .. "~0"); eq(t.pay.text, "Nothing left to pay"); hear("Rem", "T~1~7"); eq(t.pay.text, "Nothing left to pay")
     local x = S("TrackerClose"); x.scripts.OnClick(x); tick(); eq(t.shown, false); vm("shop"); tick(); eq(t.shown, false); eq(S("").shown, true); hear("Rem", "D~" .. id); tick(); eq(t.shown, false)
     press("water"); press("Buy"); id = sentTo("Rem", "B"):match("^B~(%d+)"); hear("Rem", "A~" .. id .. "~5000~1"); vm("shop"); tick(); eq(t.shown, true); t.scripts.OnClick(t); eq(t.shown, false); eq(S("").shown, true); hear("Rem", "D~" .. id)
+end)
+test("shop: a mage who goes away leaves our order filled in for another one", function()
+    tick(60); offer("Gone", "4000~4000~9000~2~0~7~7~-"); offer("Here", "5000~5000~10000~2~0~7~7~-"); press("water"); press("water"); press("Ironforge"); press("Buy"); local id = sentTo("Gone", "B"):match("^B~(%d+)"); hear("Gone", "A~" .. id .. "~17000~1")
+    hear("Gone", "S~" .. id .. "~I'm sorry"); hear("Gone", "D~" .. id .. "~away~1~0~2"); has(statusText(), "Gone is away, so they let your order go.\nYou can order it from Here instead."); eq(S("Linewater").text.text, "1 stack Crystal Water"); eq(S("Linecity").shown, true); eq(S("Buy").enabled, true)
+    W.group.Gone = true; tick(); has(statusText(), "Gone is away"); has(statusText(), "Leave the group first"); eq(S("Buy").enabled, false); W.group = {}; tick(); press("Buy"); has(sentTo("Here", "B"), "~1~0~2~15000"); id = sentTo("Here", "B"):match("^B~(%d+)"); hear("Here", "A~" .. id .. "~15000~1"); hear("Here", "D~" .. id); eq(S("Linewater").shown, false); press("water"); offer("Here", "5000~5000~10000~2~0~7~7~-"); press("Buy"); id = sentTo("Here", "B"):match("^B~(%d+)"); hear("Here", "N~" .. id .. "~Out."); tick(1); has(statusText(), "Out.\nNo open mages"); has(statusText(), "LF mage: 1 stack of water, please!"); S("Linewater").less.scripts.OnClick()
+end)
+test("shop: without mages, the order can be asked in chat with a click", function()
+    W.ads = {}; tick(60); tick(60); eq(S("Buy").text, "Ask in Trade (Local)"); eq(S("Buy").enabled, false); has(statusText(), "Pick what you need, and you can ask for it in Trade (Local)"); eq(S("water").enabled, true)
+    press("water"); press("water"); press("food"); press("Ironforge"); eq(S("Buy").text, "Ask in Trade (Local)"); eq(S("Buy").enabled, true); eq(S("Darnassus").enabled, false); eq(#W.ads, 0)
+    local text = "LF mage: 2 stacks of water, 1 stack of food and a portal to Ironforge, please!"; has(statusText(), text); W.hardware = true; press("Buy"); W.hardware = false; eq(#W.ads, 1); eq(W.ads[1][1], 3); eq(W.ads[1][2], text)
+    has(statusText(), "You asked in Trade (Local)"); eq(S("Buy").enabled, false); tick(); eq(S("Buy").text, "Ask again in 59"); S("Buy").scripts.OnClick(); eq(#W.ads, 1)
+    local p = ns.ParseWhisper(text, { water = VendingMachineDB.keywords, food = VendingMachineDB.foodKeywords, portal = VendingMachineDB.portalKeywords }); eq(p.items.water, 2); eq(p.items.food, 1); eq(p.portal, true); eq(p.city.name, "Ironforge"); eq(ns.WantsToBuy(text), true)
+    local was = W.channels; W.channels = { "General - Elwynn Forest" }; W.zone = "Elwynn Forest"; W.level = 28; tick(61); eq(S("Buy").text, "Ask in General"); has(statusText(), "1 stack of food (lvl 28) and a portal to Ironforge, please!"); W.channels = {}; tick(); eq(S("Buy").text, "Buy"); eq(S("Buy").enabled, false); has(statusText(), "Try a capital city")
+    W.channels, W.zone, W.level = was, nil, 60; tick(2); eq(S("Buy").text, "Ask in Trade (Local)"); offer("Back", "5000~5000~10000~2~0~7~7~-"); eq(S("Buy").text, "Buy"); eq(S("Buy").enabled, true); S("Buy").scripts.OnClick(); eq(sentTo("Back", "B"), nil); eq(#W.ads, 1); press("Buy"); local id = sentTo("Back", "B"):match("^B~(%d+)"); hear("Back", "D~" .. id)
 end)
 test("shop: portals and water and food have their own part", function()
     tick(); local goods; for _, f in ipairs(W.strings) do if f.text == "Water and food" then goods = f end end

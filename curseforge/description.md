@@ -10,13 +10,14 @@ Order conjured water, food and portals from mages in your zone in **WoW Forever*
 - **Cheapest first:** the addon picks the cheapest open mage in your zone who can do your whole order. A mage from your guild who is free for guild members always comes first.
 - **In a hurry?** If a mage with a shorter queue costs at most 10% more, you can choose them instead.
 - **Clear prices:** you see what each item costs before you buy.
+- **No mage around?** If nobody with the addon is open, one click asks for your order in Trade (Local), or in General outside cities, so any mage can help you.
 - **Reminder:** close the shop and a small box shows your order, what you still have to pay and the latest news.
 
-The shop only finds mages who also use Vending Machine. You can still whisper any mage who uses it, even without the addon yourself.
+The shop itself only finds mages who also use Vending Machine. You can still whisper any mage who uses it, even without the addon yourself.
 
 ## For mages
 
-Choose in `/vm` when you're a provider: never, only in cities, or always. On a flight path you're closed until you land. Orders come in from the shop and by whisper, such as "2 water" or "port to sw". Then you keep pressing one button. It always shows the next step: conjure, drink, trade, accept or open a portal.
+Choose in `/vm` when you're a provider: never, only in cities, or always. On a flight path you're closed until you land. When you go AFK you're closed too, and orders that aren't paid yet are let go, so nobody waits for you. Orders come in from the shop and by whisper, such as "2 water" or "port to sw". Then you keep pressing one button. It always shows the next step: conjure, drink, trade, accept or open a portal.
 
 The game wants a click or key press for every spell and every accepted trade, so the addon can't do those by itself. You can bind the button to a key.
 

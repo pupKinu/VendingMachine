@@ -78,6 +78,7 @@ ns.shopBuyers = {}
 
 local function Whisper(name, text)
     if ChatLocked() then return end
+    ns.sentAt = GetTime()
     local buyer = ns.shopBuyers[name]
     if buyer and not buyer.whisper then ns.ShopStatus(name, buyer, text) return end
     if #text > MAX_TEXT then   -- cut, but not halfway through a special character
@@ -304,12 +305,12 @@ end
 -- Do we take new orders, from the shop and by whisper? `db.provider` is "off",
 -- "city" or "always". Whoever is in the queue already is still served when closed.
 function ns.IsOpen()
-    return db and db.on and not ns.Flying() and (db.provider == "always" or db.provider == "city" and MyCity() ~= nil) or false
+    return db and db.on and not ns.away and not ns.Flying() and (db.provider == "always" or db.provider == "city" and MyCity() ~= nil) or false
 end
 
 function ns.ClosedReason()
     return not db.on and "Paused" or db.provider == "off" and "Closed: not a provider"
-        or ns.Flying() and "Closed: on a flight path" or "Closed: not in a city"
+        or ns.Flying() and "Closed: on a flight path" or ns.away and "Closed: you're away" or "Closed: not in a city"
 end
 
 -- The cities we can open a portal to, without the one we're in. If that is the
@@ -594,7 +595,7 @@ end
 
 -- Can this order be handed over right now, without conjuring first?
 local function CanServeNow(order)
-    if trade or InCombatLockdown() or ns.Flying() then return false end
+    if trade or InCombatLockdown() or ns.Flying() or ns.away then return false end
     if not db.expire and order.service == "goods" then
         local ready = false
         WalkGoods(function(other, short) if other == order then ready = not short end end)
@@ -613,8 +614,8 @@ end
 local lastCheck = 0
 local function PauseExpiry()
     local now = GetTime()
-    if not ns.Flying() then ns.toldFlying = {} end
-    if not db.on or InCombatLockdown() or ChatLocked() or ns.Flying() then
+    if not ns.Flying() and not ns.away then ns.toldClosed = {} end
+    if not db.on or InCombatLockdown() or ChatLocked() or ns.Flying() or ns.away then
         for _, order in ipairs(orders) do
             if order.notified then order.notified = order.notified + now - lastCheck end
         end
@@ -645,6 +646,61 @@ local function DropExpired()
         end
     end
 end
+
+-- We're AFK, so nobody should wait for us: orders that aren't paid yet are let go. Only
+-- we can settle paid ones, and our own party and raid aren't customers, so those stay.
+local function ReleaseOrders()
+    if ChatLocked() then return end   -- they have to hear it
+    local keep, gone, lines = {}, {}, {}
+    for _, order in ipairs(orders) do
+        if Owed(order) or order.quiet or SamePerson(trade, order) then keep[order.name] = true end
+    end
+    for i = #orders, 1, -1 do
+        local order = orders[i]
+        if not keep[order.name] then
+            table.remove(orders, i)
+            table.insert(lines, 1, order.name .. " (" .. Describe(order) .. ")")
+            local left = gone[order.name] or { water = 0, food = 0 }   -- what they still wanted
+            gone[order.name] = left
+            left.water = left.water + math.max(0, (order.items.water or 0) - (order.gift or 0))
+            left.food = left.food + (order.items.food or 0)
+            left.city = left.city or order.city
+            left.tell = left.tell or not IsCold(order)
+        end
+    end
+    for name, left in pairs(gone) do
+        local buyer = ns.shopBuyers[name]
+        local live = buyer and buyer.live
+        if left.tell then
+            Whisper(name, "I'm sorry, I'm away for a moment, so I've let your order go."
+                .. (live and not buyer.whisper and "" or " Whisper me again later if you still want it."))
+        end
+        if live then
+            buyer.live = false
+            ns.ShopReleased(name, buyer, left)
+        end
+    end
+    if #lines > 0 then Print("you're away, so I've let these orders go: " .. table.concat(lines, ", ") .. ".") end
+end
+
+-- Keeps `ns.away` up to date. The game may end our AFK because the addon whispers someone.
+-- That doesn't mean we're back, so then we wait until we move or click something.
+ns.sentAt = -60
+function ns.CheckAway()
+    local afk = UnitIsAFK("player")
+    afk = not IsSecret(afk) and afk and true or false
+    if not afk then ns.clicked = nil end
+    if afk and not ns.clicked then
+        ns.away = true
+    elseif ns.away and (ns.wasAfk and GetTime() - ns.sentAt > 3 or IsPlayerMoving()) then
+        ns.away = false
+    end
+    ns.wasAfk = afk
+    if ns.away then ReleaseOrders() end
+end
+
+-- We clicked something, so we're here, even if the game still says AFK.
+function ns.Back() ns.away, ns.clicked = false, true end
 
 ---------------------------------------------------------------- talking to buyers
 
@@ -909,18 +965,18 @@ local function ReplyStatus(name, order, position)
     end
 end
 
--- Someone whispers while we're on a flight path. New buyers hear it once per flight.
-ns.toldFlying = {}
-function ns.ReplyFlying(name, p, talk)
+-- Someone whispers while we're on a flight path or AFK. New buyers hear it once each time.
+ns.toldClosed = {}
+function ns.ReplyClosed(name, p, talk)
     local order = FindOrder(name)
     if order then
         if p.status or p.goods or p.portal then
-            Reply(name, "I'm on a flight path right now, but I've kept your order for " .. Describe(order) .. ".")
+            Reply(name, (ns.Flying() and "I'm on a flight path right now" or "I'm away for a moment") .. ", but I've kept your order for " .. Describe(order) .. ".")
         end
-    elseif (p.goods or p.portal or p.price and p.words <= 4 or talk and not p.no) and not ns.toldFlying[name]
+    elseif (p.goods or p.portal or p.price and p.words <= 4 or talk and not p.no) and not ns.toldClosed[name]
         and db.provider ~= "off" and (db.whisperOrders or talk) then
-        ns.toldFlying[name] = true
-        Reply(name, "I'm sorry, I'm only flying through your zone.")
+        ns.toldClosed[name] = true
+        Reply(name, ns.Flying() and "I'm sorry, I'm only flying through your zone." or "I'm sorry, I'm away for a moment.")
     end
 end
 
@@ -966,8 +1022,8 @@ local function OnWhisper(message, sender, guid)
     if fromShop and (p.cancel or p.invite or p.goods or p.portal or p.price or p.status) then fromShop.whisper = true end
     if p.cancel then Cancel(name) return end
     -- Requests we click ourselves and invites for people in the queue still work.
-    if ns.Flying() and not (talk and talk.clicked) and not (p.invite and FindOrder(name)) then
-        ns.ReplyFlying(name, p, talk)
+    if (ns.away or ns.Flying() and not (talk and talk.clicked)) and not (p.invite and FindOrder(name)) then
+        ns.ReplyClosed(name, p, talk)
         return
     end
     -- Closed, or no orders by whisper: only for those already in the queue, or people we whispered first.
@@ -1093,10 +1149,10 @@ end
 -- What this buyer can get from us right now, or nil if we can't serve them.
 function ns.ShopOffer(name, guid, level)
     guid = Checked(name, guid)
+    ns.CheckAway()
     if not ns.IsOpen() or ChatLocked() or InCombatLockdown() or UnitIsDeadOrGhost("player") or IsInInstance()
         or IsBlocked(name, guid) then return nil end
-    local away = UnitIsAFK("player")
-    if not IsSecret(away) and away then return nil end
+
     if InviteProblem() and not InMyGroup({ name = name, guid = guid }) then return nil end
     level = LevelOf(guid) or level
     local prices = PricesFor(guid, level)
@@ -1129,7 +1185,7 @@ function ns.ShopOrder(o)
         end
     end
     local offer, guid, level = ns.ShopOffer(o.name, o.guid, o.level)
-    if not offer then return nil, ns.Flying() and "This mage is only flying through your zone." or "This mage just closed." end
+    if not offer then return nil, ns.Flying() and "This mage is only flying through your zone." or ns.away and "This mage is away right now." or "This mage just closed." end
     for _, good in ipairs(ns.GOOD_LIST) do
         if (o.items[good] or 0) > 0 and not offer[good] then return nil, "This mage can't make " .. good .. " for you any more." end
     end
@@ -1355,7 +1411,7 @@ local function CheckApproaches()
     end
     -- They were in another group, and now we share one: we accepted their invite.
     for name, talk in pairs(talks) do
-        if talk.step == "regroup" and GetTime() - talk.time <= TALK_TIMEOUT and InMyGroup({ name = name, guid = talk.guid }) then
+        if talk.step == "regroup" and not ns.away and GetTime() - talk.time <= TALK_TIMEOUT and InMyGroup({ name = name, guid = talk.guid }) then
             Submit(name, talk)
             break   -- the list has changed; anyone else follows a second later
         end
@@ -1460,6 +1516,7 @@ function OnLinkClick(link)
     local guid, name, category, city = link:match("^addon:VendingMachine:([^:]*):([^:]*):(%a+):([^:]*)$")
     if not guid or not db then return end
     if not db.on then Print("the machine is paused, so start it first.") return end
+    ns.Back()
     if ns.shopBuyers[name] then ns.shopBuyers[name].whisper = true end
 
     if category == "trade" or category == "far" or category == "yell" or category == "general" then
@@ -1494,7 +1551,8 @@ local function AdWait(kind)
 end
 
 -- The number of this city's Trade (Local), or nil, and the names of all our channels.
-local function FindLocalTrade()
+-- `wanted` looks for another channel instead.
+local function FindLocalTrade(wanted)
     -- Outside its zone a channel can stay in the list, marked as disabled.
     local disabled, list = {}, GetChannelList and { GetChannelList() } or {}
     for i = 1, #list, 3 do
@@ -1505,10 +1563,19 @@ local function FindLocalTrade()
         local index, channel = GetChannelName(i)
         if index and index > 0 and type(channel) == "string" and not IsSecret(channel) then
             joined[#joined + 1] = index .. ". " .. channel
-            if not target and not disabled[index] and IsLocalTrade(channel) then target = index end
+            if not target and not disabled[index] and (wanted or IsLocalTrade)(channel) then target = index end
         end
     end
     return target, joined
+end
+
+-- Where buyers can ask for a mage: the number and name of Trade (Local) in cities, or else
+-- of General, or nil.
+function ns.AskChannel()
+    local trade = FindLocalTrade()
+    if trade then return trade, "Trade (Local)" end
+    local general = FindLocalTrade(IsGeneral)
+    return general, general and "General"
 end
 
 -- Counts down on the button, grayed out, until that kind of ad may be sent again.
@@ -1861,6 +1928,7 @@ local function NextAction()
     end
 
     if ns.Flying() then return Idle(db.provider == "off" and ns.ClosedReason() or "On a flight path") end
+    if ns.away then return Idle(db.provider == "off" and ns.ClosedReason() or "Away. Press when you're back") end
 
     DropExpired()
     local order = orders[1]
@@ -1887,7 +1955,7 @@ local function NotifyFront()
     AnnounceClicks()
     CheckInvites()
     CheckApproaches()
-    if ns.Flying() then return end   -- nobody can come to us now; they hear it after landing
+    if ns.Flying() or ns.away then return end   -- nobody can come to us now; they hear it after landing
     local order = orders[1]
     if not order or trade or order.announce then return end
     if order.delivered and lastTrade and GetTime() - lastTrade.closed < 1 then return end   -- let the bags settle
@@ -2435,6 +2503,7 @@ end
 function Refresh()
     if not db then return end
     LayOut()
+    ns.CheckAway()
     PauseExpiry()
     CheckClosedTrade()
     UpdateLevels()
@@ -2484,6 +2553,7 @@ end
 -- The secure part (cast, drink, target) has already run by the time this fires.
 vend:SetScript("PostClick", function()
     if InCombatLockdown() then return end
+    ns.Back()
     local clicked = action
     if clicked.kind == "drink" then
         drinkingUntil = GetTime() + 30

@@ -109,6 +109,11 @@ local function PlaceOrder(pick)
 @('format(buyer.id, buyer.due)) end', 'format(buyer.id, buyer.due), buyer.test) end'),
 @('To(name, "K~" .. buyer.id)', 'To(name, "K~" .. buyer.id, buyer.test)'),
 @('To(name, "D~" .. buyer.id)', 'To(name, "D~" .. buyer.id, buyer.test)'),
+@('~%d~%d~%d"):format(buyer.id, left.water, left.food, city))', '~%d~%d~%d"):format(buyer.id, left.water, left.food, city), buyer.test)'),
+@('local function Alone()
+', 'local function Alone()
+    if test then return false end   -- a test must not end up in public chat
+'),
 @('local function SendQuestions()
 ', 'local function SendQuestions()
     if test == "me" and shopAsk.waiting then
